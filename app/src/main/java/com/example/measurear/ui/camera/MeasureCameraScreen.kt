@@ -321,11 +321,7 @@ fun MeasureCameraScreen(
                         point = seg.end
                     ) ?: return@mapNotNull null
 
-                    val dist = if (seg.isPreview && liveFilteredDistance != null) {
-                        liveFilteredDistance!!
-                    } else {
-                        seg.distanceMeters
-                    }
+                    val dist = seg.distanceMeters
                     OverlaySegment2D(
                         startX = pStart.first,
                         startY = pStart.second,
@@ -423,8 +419,9 @@ fun MeasureCameraScreen(
                     FilledTonalIconButton(
                         onClick = {
                             val nextTorch = !uiState.isTorchEnabled
-                            activeSession?.let { arMeasureSession.setTorchMode(it, nextTorch) }
-                            viewModel.setTorchEnabled(nextTorch)
+                            if (activeSession?.let { arMeasureSession.setTorchMode(it, nextTorch) } == true) {
+                                viewModel.setTorchEnabled(nextTorch)
+                            }
                             if (settings.hapticFeedbackEnabled) {
                                 localView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             }
@@ -450,8 +447,9 @@ fun MeasureCameraScreen(
                     FilledTonalIconButton(
                         onClick = {
                             val nextLock = !uiState.isFocusLocked
-                            activeSession?.let { arMeasureSession.setFocusLock(it, nextLock) }
-                            viewModel.setFocusLocked(nextLock)
+                            if (activeSession?.let { arMeasureSession.setFocusLock(it, nextLock) } == true) {
+                                viewModel.setFocusLocked(nextLock)
+                            }
                             if (settings.hapticFeedbackEnabled) {
                                 localView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             }
@@ -523,8 +521,10 @@ fun MeasureCameraScreen(
                                 if (settings.hapticFeedbackEnabled) {
                                     localView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 }
-                                lineRenderer.clearAll()
-                                viewModel.setMeasureMode(mode)
+                                if (uiState.mode != mode) {
+                                    lineRenderer.clearAll()
+                                    viewModel.setMeasureMode(mode)
+                                }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
