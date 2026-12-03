@@ -6,6 +6,7 @@ import com.google.ar.core.Camera
 import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
+import com.google.ar.core.DepthPoint
 import com.google.ar.core.Frame
 import com.google.ar.core.Plane
 import com.google.ar.core.Point
@@ -72,7 +73,7 @@ class ArMeasureSession {
         config.focusMode = Config.FocusMode.AUTO
         config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
         config.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
-        config.instantPlacementMode = Config.InstantPlacementMode.LOCAL_Y_UP
+        config.instantPlacementMode = Config.InstantPlacementMode.DISABLED
         config.lightEstimationMode = Config.LightEstimationMode.AMBIENT_INTENSITY
 
         config.depthMode = if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
@@ -146,6 +147,10 @@ class ArMeasureSession {
                 lastKnownDepthMeters = distanceToCamera(camera, p.tx(), p.ty(), p.tz())
                 return FrameHitUpdate.Found(Point3D(p.tx(), p.ty(), p.tz()), HitSource.PLANE)
             }
+            if (trackable is DepthPoint && trackable.trackingState == TrackingState.TRACKING) {
+                val p = hit.hitPose
+                return FrameHitUpdate.Found(Point3D(p.tx(), p.ty(), p.tz()), HitSource.RAW_DEPTH)
+            }
             if (trackable is Point && trackable.orientationMode == Point.OrientationMode.ESTIMATED_SURFACE_NORMAL) {
                 val p = hit.hitPose
                 lastKnownDepthMeters = distanceToCamera(camera, p.tx(), p.ty(), p.tz())
@@ -153,29 +158,7 @@ class ArMeasureSession {
             }
         }
 
-        // --- Stage 2: instant placement, no plane required ---
-        frame.hitTestInstantPlacement(screenX, screenY, lastKnownDepthMeters).firstOrNull()?.let { hit ->
-            val p = hit.hitPose
-            return FrameHitUpdate.Found(Point3D(p.tx(), p.ty(), p.tz()), HitSource.INSTANT_PLACEMENT)
-        }
-
-        // --- Stage 3: raw depth-map sample for untextured surfaces (blank walls/floors) ---
-        if (session.config.depthMode != Config.DepthMode.DISABLED) {
-            try {
-                frame.acquireDepthImage16Bits().use { depthImage ->
-                    sampleDepthAsWorldPoint(depthImage, camera, screenX, screenY, viewWidth, viewHeight)
-                        ?.let { point ->
-                            lastKnownDepthMeters = distanceToCamera(camera, point.x, point.y, point.z)
-                            return FrameHitUpdate.Found(point, HitSource.RAW_DEPTH)
-                        }
-                }
-            } catch (_: NotYetAvailableException) {
-                // Depth image not ready yet this frame
-            } catch (_: Exception) {
-                // Ignore transient frame acquisition issues
-            }
-        }
-
+        // Do not use guessed placement or uncalibrated depth pixels for metric measurements.
         return FrameHitUpdate.NoHit
     }
 
