@@ -210,8 +210,8 @@ class MeasureViewModel @Inject constructor(
                 isEdgeSnapped = isEdgeSnapped,
                 trackingHint = trackingHint,
                 liveSegmentMeters = liveDistance,
-                boxDimensions = liveBox ?: curr.boxDimensions,
-                rectangleDimensions = liveRect ?: curr.rectangleDimensions
+                boxDimensions = liveBox,
+                rectangleDimensions = liveRect
             )
         }
     }
@@ -223,6 +223,8 @@ class MeasureViewModel @Inject constructor(
     fun onAddPointClicked(): Point3D? {
         val state = _uiState.value
         val targetPoint = state.reticlePoint ?: return null
+        if (!state.isReticleLocked || state.trackingHint != TrackingQualityHint.NONE) return null
+        if (state.stepState != MeasureStepState.Done && state.placedPoints.lastOrNull()?.let { DistanceCalculator.calculateEuclideanDistance(it, targetPoint) < 0.005f } == true) return null
         if (state.stepState == MeasureStepState.Searching) {
             return null
         }
@@ -425,7 +427,7 @@ class MeasureViewModel @Inject constructor(
         val areaSqMeters = when (mode) {
             MeasureMode.MULTI_POINT -> if (points.size >= 4) DistanceCalculator.calculatePolygonArea(points) else null
             MeasureMode.RECTANGLE -> rectDims?.area
-            MeasureMode.BOX_3D -> boxDims?.volume
+            MeasureMode.BOX_3D -> null
             else -> null
         }
 
@@ -442,8 +444,8 @@ class MeasureViewModel @Inject constructor(
                 committedTotalMeters = totalMeters,
                 liveSegmentMeters = 0f,
                 polygonAreaSqMeters = areaSqMeters,
-                boxDimensions = boxDims ?: current.boxDimensions,
-                rectangleDimensions = rectDims ?: current.rectangleDimensions,
+                boxDimensions = boxDims,
+                rectangleDimensions = rectDims,
                 isSavedToHistory = false
             )
         }
