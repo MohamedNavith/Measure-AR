@@ -297,10 +297,9 @@ fun MeasureCameraScreen(
                     null
                 }
 
-                lineRenderer.onFrameUpdate(
-                    pointA = pointA,
-                    pointB = pointB,
-                    timestampNanos = frame.timestamp
+                lineRenderer.renderMeasurement(
+                    uiState.mode, uiState.placedPoints,
+                    if (uiState.stepState != MeasureStepState.Done && isLocked) hitPoint else null
                 )
 
                 // Project 3D segments to 2D screen coordinates for crisp floating badges
