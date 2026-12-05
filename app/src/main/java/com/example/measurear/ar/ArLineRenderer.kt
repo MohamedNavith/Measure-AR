@@ -41,6 +41,8 @@ class ArLineRenderer(
     private val rootNodeConsumer: (Node) -> Unit,
     private val rootNodeRemover: (Node) -> Unit
 ) {
+    private val anchors = mutableListOf<com.google.ar.core.Anchor>()
+    private val wireEdges = mutableListOf<CylinderNode>()
     private var pointASphere: SphereNode? = null
     private var pointBSphere: SphereNode? = null
     private var connectingLine: CylinderNode? = null
@@ -239,6 +241,9 @@ class ArLineRenderer(
     }
 
     fun reset() {
+        anchors.forEach { it.detach() }
+        anchors.clear()
+        clearBoxWireframe()
         pointASphere?.let { rootNodeRemover(it); it.destroy() }
         pointASphere = null
         pointBSphere?.let { rootNodeRemover(it); it.destroy() }
@@ -257,6 +262,8 @@ class ArLineRenderer(
     fun clearAll() = reset()
 
     fun undoLastPoint() {
+        if (anchors.isNotEmpty()) anchors.removeAt(anchors.lastIndex).detach()
+        clearBoxWireframe()
         // Resets Point B and line, leaves Point A
         pointBSphere?.let { rootNodeRemover(it); it.destroy() }
         pointBSphere = null
@@ -267,7 +274,7 @@ class ArLineRenderer(
     }
 
     fun placeAnchorPoint(session: com.google.ar.core.Session, point: Point3D) {
-        // Anchoring is handled in onFrameUpdate via stable OneEuro filtered positions
+        anchors.add(session.createAnchor(com.google.ar.core.Pose.makeTranslation(point.x, point.y, point.z)))
     }
 
     fun updateLivePreviewLine(start: Point3D?, end: Point3D?) {
@@ -275,7 +282,35 @@ class ArLineRenderer(
     }
 
     fun clearBoxWireframe() {
-        // Wireframe clean
+        wireEdges.forEach { rootNodeRemover(it); it.destroy() }
+        wireEdges.clear()
+    }
+
+    fun trackedPoints(): List<Point3D>? {
+        if (anchors.any { it.trackingState != com.google.ar.core.TrackingState.TRACKING }) return null
+        return anchors.map { Point3D(it.pose.tx(), it.pose.ty(), it.pose.tz()) }
+    }
+
+    fun renderEdges(edges: List<Pair<Point3D, Point3D>>) {
+        while (wireEdges.size < edges.size) {
+            val node = CylinderNode(engine = materialLoader.engine, radius = 0.0025f,
+                height = 1f, materialInstance = lineMaterial)
+            wireEdges.add(node)
+            rootNodeConsumer(node)
+        }
+        wireEdges.forEachIndexed { i, node ->
+            val edge = edges.getOrNull(i)
+            if (edge == null) { node.isVisible = false; return@forEachIndexed }
+            val (a,b) = edge
+            val d = b - a
+            val length = d.length()
+            node.isVisible = length.isFinite() && length > 0.002f
+            if (node.isVisible) {
+                node.position = Position((a.x+b.x)/2, (a.y+b.y)/2, (a.z+b.z)/2)
+                node.scale = Scale(1f,length,1f)
+                node.quaternion = quaternionFromUnitYToVector(d.x,d.y,d.z)
+            }
+        }
     }
 
     fun updateBoxWireframe(cornerA: Point3D?, cornerB: Point3D?, isPreview: Boolean = true) {
