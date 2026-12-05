@@ -41,6 +41,8 @@ class ArLineRenderer(
     private val rootNodeConsumer: (Node) -> Unit,
     private val rootNodeRemover: (Node) -> Unit
 ) {
+    private val anchors = mutableListOf<com.google.ar.core.Anchor>()
+    private val wireEdges = mutableListOf<CylinderNode>()
     private var pointASphere: SphereNode? = null
     private var pointBSphere: SphereNode? = null
     private var connectingLine: CylinderNode? = null
@@ -136,7 +138,7 @@ class ArLineRenderer(
             rootNodeConsumer(it)
         }
         sphere.position = pos
-        sphere.isVisible = true
+        sphere.isVisible = isLocked
     }
 
     private fun updateConnectingLine(a: Position, b: Position) {
@@ -239,6 +241,9 @@ class ArLineRenderer(
     }
 
     fun reset() {
+        anchors.forEach { it.detach() }
+        anchors.clear()
+        clearBoxWireframe()
         pointASphere?.let { rootNodeRemover(it); it.destroy() }
         pointASphere = null
         pointBSphere?.let { rootNodeRemover(it); it.destroy() }
@@ -257,6 +262,8 @@ class ArLineRenderer(
     fun clearAll() = reset()
 
     fun undoLastPoint() {
+        if (anchors.isNotEmpty()) anchors.removeAt(anchors.lastIndex).detach()
+        clearBoxWireframe()
         // Resets Point B and line, leaves Point A
         pointBSphere?.let { rootNodeRemover(it); it.destroy() }
         pointBSphere = null
@@ -267,7 +274,7 @@ class ArLineRenderer(
     }
 
     fun placeAnchorPoint(session: com.google.ar.core.Session, point: Point3D) {
-        // Anchoring is handled in onFrameUpdate via stable OneEuro filtered positions
+        anchors.add(session.createAnchor(com.google.ar.core.Pose.makeTranslation(point.x, point.y, point.z)))
     }
 
     fun updateLivePreviewLine(start: Point3D?, end: Point3D?) {
@@ -275,7 +282,63 @@ class ArLineRenderer(
     }
 
     fun clearBoxWireframe() {
-        // Wireframe clean
+        wireEdges.forEach { rootNodeRemover(it); it.destroy() }
+        wireEdges.clear()
+    }
+
+    fun trackedPoints(): List<Point3D>? {
+        if (anchors.any { it.trackingState != com.google.ar.core.TrackingState.TRACKING }) return null
+        return anchors.map { Point3D(it.pose.tx(), it.pose.ty(), it.pose.tz()) }
+    }
+
+    fun renderEdges(edges: List<Pair<Point3D, Point3D>>) {
+        while (wireEdges.size < edges.size) {
+            val node = CylinderNode(engine = materialLoader.engine, radius = 0.0025f,
+                height = 1f, materialInstance = lineMaterial)
+            wireEdges.add(node)
+            rootNodeConsumer(node)
+        }
+        wireEdges.forEachIndexed { i, node ->
+            val edge = edges.getOrNull(i)
+            if (edge == null) { node.isVisible = false; return@forEachIndexed }
+            val (a,b) = edge
+            val d = b - a
+            val length = d.length()
+            node.isVisible = length.isFinite() && length > 0.002f
+            if (node.isVisible) {
+                node.position = Position((a.x+b.x)/2, (a.y+b.y)/2, (a.z+b.z)/2)
+                node.scale = Scale(1f,length,1f)
+                node.quaternion = quaternionFromUnitYToVector(d.x,d.y,d.z)
+            }
+        }
+    }
+
+    fun renderMeasurement(mode: MeasureMode, points: List<Point3D>, preview: Point3D?) {
+        val tracked = trackedPoints()
+        if (tracked == null) { renderEdges(emptyList()); return }
+        val p = if (tracked.size == points.size) tracked else points
+        val vertices = if (preview != null) p + preview else p
+        val edges = vertices.zipWithNext().toMutableList()
+        if (mode == MeasureMode.RECTANGLE && vertices.size == 3 &&
+            DistanceCalculator.calculateOrientedRectangle(vertices[0], vertices[1], vertices[2]) != null) {
+            val d = vertices[0] + vertices[2] - vertices[1]
+            edges.add(vertices[2] to d)
+            edges.add(d to vertices[0])
+        }
+        if (mode == MeasureMode.BOX_3D && vertices.size == 4 &&
+            DistanceCalculator.calculateOrientedBox(vertices[0], vertices[1], vertices[2], vertices[3]) != null) {
+            val base = listOf(vertices[0], vertices[1], vertices[2], vertices[0]+vertices[2]-vertices[1])
+            val up = Point3D(0f, vertices[3].y-vertices[0].y, 0f)
+            edges.clear()
+            for (i in 0..3) {
+                val a = base[i]
+                val b = base[(i+1)%4]
+                edges.add(a to b)
+                edges.add((a+up) to (b+up))
+                edges.add(a to (a+up))
+            }
+        }
+        renderEdges(edges)
     }
 
     fun updateBoxWireframe(cornerA: Point3D?, cornerB: Point3D?, isPreview: Boolean = true) {

@@ -116,16 +116,12 @@ object DistanceCalculator {
      */
     fun calculatePolygonArea(points: List<Point3D>): Float {
         if (points.size < 3) return 0f
-        val p0 = points[0]
-        var totalArea = 0f
-
-        for (i in 1 until points.size - 1) {
-            val u = points[i] - p0
-            val v = points[i + 1] - p0
-            val cross = u.cross(v)
-            totalArea += 0.5f * cross.length()
+        val origin = points.first()
+        var sum = Point3D(0f, 0f, 0f)
+        for (i in points.indices) {
+            sum += (points[i] - origin).cross(points[(i + 1) % points.size] - origin)
         }
-        return totalArea
+        return sum.length() * 0.5f
     }
 
     /**
@@ -144,13 +140,13 @@ object DistanceCalculator {
             val ac = cornerC - cornerA
             val proj = ab * ac.dot(ab)
             val perp = ac - proj
-            perp.length().coerceAtLeast(0.01f)
+            perp.length()
         } else {
             0f
         }
 
         val height = if (cornerTop != null) {
-            abs(cornerTop.y - cornerA.y).coerceAtLeast(0.01f)
+            abs(cornerTop.y - cornerA.y)
         } else {
             0f
         }
@@ -167,13 +163,35 @@ object DistanceCalculator {
         )
     }
 
+    /** Three ordered corners A-B-C on the same rectangular face. */
+    fun calculateOrientedRectangle(a: Point3D, b: Point3D, c: Point3D): RectangleDimensions? {
+        val ab = b - a
+        val bc = c - b
+        val length = ab.length()
+        val breadth = bc.length()
+        if (!length.isFinite() || !breadth.isFinite() || length < 0.005f || breadth < 0.005f) return null
+        if (abs(ab.dot(bc) / (length * breadth)) > 0.15f) return null
+        return RectangleDimensions(length, breadth, length * breadth, 2f * (length + breadth))
+    }
+
+    /** Three ordered base corners and a fourth point vertically above A. */
+    fun calculateOrientedBox(a: Point3D, b: Point3D, c: Point3D, top: Point3D): BoxDimensions? {
+        val base = calculateOrientedRectangle(a, b, c) ?: return null
+        if (abs(b.y - a.y) > 0.02f || abs(c.y - a.y) > 0.02f) return null
+        val height = top.y - a.y
+        val offset = sqrt((top.x-a.x)*(top.x-a.x)+(top.z-a.z)*(top.z-a.z))
+        if (!height.isFinite() || height < 0.005f || offset > 0.03f) return null
+        return BoxDimensions(base.length, base.breadth, height, base.area * height,
+            2f * (base.area + base.length * height + base.breadth * height))
+    }
+
     /**
      * Calculates 3D bounding box dimensions directly from two diagonal corner points.
      */
     fun calculateBoundingBox(cornerA: Point3D, cornerB: Point3D): BoxDimensions {
-        val dx = abs(cornerB.x - cornerA.x).coerceAtLeast(0.01f)
-        val dy = abs(cornerB.y - cornerA.y).coerceAtLeast(0.01f)
-        val dz = abs(cornerB.z - cornerA.z).coerceAtLeast(0.01f)
+        val dx = abs(cornerB.x - cornerA.x)
+        val dy = abs(cornerB.y - cornerA.y)
+        val dz = abs(cornerB.z - cornerA.z)
 
         val dims = listOf(dx, dy, dz).sortedDescending()
         val length = dims[0]
@@ -214,8 +232,8 @@ object DistanceCalculator {
             length = max(dim1, dim2)
             breadth = min(dim1, dim2)
         } else {
-            length = max(dx, dz).coerceAtLeast(0.01f)
-            breadth = min(dx, dz).coerceAtLeast(0.01f)
+            length = max(dx, dz)
+            breadth = min(dx, dz)
         }
 
         val area = length * breadth

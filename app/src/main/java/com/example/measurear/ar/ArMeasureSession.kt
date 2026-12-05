@@ -6,14 +6,12 @@ import com.google.ar.core.Camera
 import com.google.ar.core.CameraConfig
 import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
+import com.google.ar.core.DepthPoint
 import com.google.ar.core.Frame
 import com.google.ar.core.Plane
-import com.google.ar.core.Point
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
-import com.google.ar.core.exceptions.NotYetAvailableException
-import java.nio.ByteOrder
 import java.util.EnumSet
 import kotlin.math.sqrt
 
@@ -72,7 +70,7 @@ class ArMeasureSession {
         config.focusMode = Config.FocusMode.AUTO
         config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
         config.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
-        config.instantPlacementMode = Config.InstantPlacementMode.LOCAL_Y_UP
+        config.instantPlacementMode = Config.InstantPlacementMode.DISABLED
         config.lightEstimationMode = Config.LightEstimationMode.AMBIENT_INTENSITY
 
         config.depthMode = if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
@@ -146,36 +144,14 @@ class ArMeasureSession {
                 lastKnownDepthMeters = distanceToCamera(camera, p.tx(), p.ty(), p.tz())
                 return FrameHitUpdate.Found(Point3D(p.tx(), p.ty(), p.tz()), HitSource.PLANE)
             }
-            if (trackable is Point && trackable.orientationMode == Point.OrientationMode.ESTIMATED_SURFACE_NORMAL) {
+            if (trackable is DepthPoint && trackable.trackingState == TrackingState.TRACKING) {
                 val p = hit.hitPose
-                lastKnownDepthMeters = distanceToCamera(camera, p.tx(), p.ty(), p.tz())
-                return FrameHitUpdate.Found(Point3D(p.tx(), p.ty(), p.tz()), HitSource.FEATURE_POINT)
+                return FrameHitUpdate.Found(Point3D(p.tx(), p.ty(), p.tz()), HitSource.RAW_DEPTH)
             }
+            // Feature points are not sufficiently reliable for committing metric endpoints.
         }
 
-        // --- Stage 2: instant placement, no plane required ---
-        frame.hitTestInstantPlacement(screenX, screenY, lastKnownDepthMeters).firstOrNull()?.let { hit ->
-            val p = hit.hitPose
-            return FrameHitUpdate.Found(Point3D(p.tx(), p.ty(), p.tz()), HitSource.INSTANT_PLACEMENT)
-        }
-
-        // --- Stage 3: raw depth-map sample for untextured surfaces (blank walls/floors) ---
-        if (session.config.depthMode != Config.DepthMode.DISABLED) {
-            try {
-                frame.acquireDepthImage16Bits().use { depthImage ->
-                    sampleDepthAsWorldPoint(depthImage, camera, screenX, screenY, viewWidth, viewHeight)
-                        ?.let { point ->
-                            lastKnownDepthMeters = distanceToCamera(camera, point.x, point.y, point.z)
-                            return FrameHitUpdate.Found(point, HitSource.RAW_DEPTH)
-                        }
-                }
-            } catch (_: NotYetAvailableException) {
-                // Depth image not ready yet this frame
-            } catch (_: Exception) {
-                // Ignore transient frame acquisition issues
-            }
-        }
-
+        // Do not use guessed placement or uncalibrated depth pixels for metric measurements.
         return FrameHitUpdate.NoHit
     }
 
@@ -187,42 +163,4 @@ class ArMeasureSession {
         return sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.1f, 8.0f)
     }
 
-    /**
-     * Unprojects one pixel of the ARCore depth map into a world-space point using camera intrinsics.
-     */
-    private fun sampleDepthAsWorldPoint(
-        depthImage: android.media.Image,
-        camera: Camera,
-        screenX: Float,
-        screenY: Float,
-        viewWidth: Int,
-        viewHeight: Int
-    ): Point3D? {
-        val depthWidth = depthImage.width
-        val depthHeight = depthImage.height
-        val depthX = (screenX / viewWidth * depthWidth).toInt().coerceIn(0, depthWidth - 1)
-        val depthY = (screenY / viewHeight * depthHeight).toInt().coerceIn(0, depthHeight - 1)
-
-        val plane = depthImage.planes[0]
-        val buffer = plane.buffer.order(ByteOrder.nativeOrder()).asShortBuffer()
-        val rowStrideShorts = plane.rowStride / 2
-        val millimeters = buffer[depthY * rowStrideShorts + depthX].toInt() and 0xFFFF
-        if (millimeters <= 0) return null
-        val depthMeters = millimeters / 1000f
-
-        val intrinsics = camera.imageIntrinsics
-        val focalLength = intrinsics.focalLength        // [fx, fy]
-        val principalPoint = intrinsics.principalPoint   // [cx, cy]
-        val imageDims = intrinsics.imageDimensions       // [width, height]
-
-        val scaledX = depthX.toFloat() / depthWidth * imageDims[0]
-        val scaledY = depthY.toFloat() / depthHeight * imageDims[1]
-        val nx = (scaledX - principalPoint[0]) / focalLength[0]
-        val ny = (scaledY - principalPoint[1]) / focalLength[1]
-
-        val cameraSpace = floatArrayOf(nx * depthMeters, -ny * depthMeters, -depthMeters)
-        val worldSpace = FloatArray(3)
-        camera.pose.transformPoint(cameraSpace, 0, worldSpace, 0)
-        return Point3D(worldSpace[0], worldSpace[1], worldSpace[2])
-    }
 }

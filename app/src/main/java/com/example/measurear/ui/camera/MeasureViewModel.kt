@@ -108,8 +108,8 @@ data class MeasureUiState(
                     MeasureMode.STANDARD -> "Move to target and tap to lock"
                     MeasureMode.MULTI_POINT -> "Tap to add point, or ✓ to finish"
                     MeasureMode.HEIGHT -> "Tilt phone up to top edge and tap"
-                    MeasureMode.BOX_3D -> "Move to opposite diagonal corner and tap"
-                    MeasureMode.RECTANGLE -> "Move diagonally across surface and tap"
+                    MeasureMode.BOX_3D -> "Place the next base corner, then the top above the first corner"
+                    MeasureMode.RECTANGLE -> "Place the next adjacent corner"
                 }
                 MeasureStepState.Done -> when (mode) {
                     MeasureMode.BOX_3D -> "3D Box dimensions locked • Tap + for new"
@@ -195,12 +195,12 @@ class MeasureViewModel @Inject constructor(
                 0f
             }
 
-            val liveBox = if (curr.mode == MeasureMode.BOX_3D && curr.placedPoints.isNotEmpty() && hitPoint != null) {
-                DistanceCalculator.calculateBoundingBox(curr.placedPoints.first(), hitPoint)
+            val liveBox = if (curr.mode == MeasureMode.BOX_3D && curr.placedPoints.size == 3 && hitPoint != null) {
+                DistanceCalculator.calculateOrientedBox(curr.placedPoints[0], curr.placedPoints[1], curr.placedPoints[2], hitPoint)
             } else null
 
-            val liveRect = if (curr.mode == MeasureMode.RECTANGLE && curr.placedPoints.isNotEmpty() && hitPoint != null) {
-                DistanceCalculator.calculateRectangleDimensions(curr.placedPoints.first(), hitPoint)
+            val liveRect = if (curr.mode == MeasureMode.RECTANGLE && curr.placedPoints.size == 2 && hitPoint != null) {
+                DistanceCalculator.calculateOrientedRectangle(curr.placedPoints[0], curr.placedPoints[1], hitPoint)
             } else null
 
             curr.copy(
@@ -210,8 +210,8 @@ class MeasureViewModel @Inject constructor(
                 isEdgeSnapped = isEdgeSnapped,
                 trackingHint = trackingHint,
                 liveSegmentMeters = liveDistance,
-                boxDimensions = liveBox ?: curr.boxDimensions,
-                rectangleDimensions = liveRect ?: curr.rectangleDimensions
+                boxDimensions = liveBox,
+                rectangleDimensions = liveRect
             )
         }
     }
@@ -223,6 +223,8 @@ class MeasureViewModel @Inject constructor(
     fun onAddPointClicked(): Point3D? {
         val state = _uiState.value
         val targetPoint = state.reticlePoint ?: return null
+        if (!state.isReticleLocked || state.trackingHint != TrackingQualityHint.NONE) return null
+        if (state.stepState != MeasureStepState.Done && state.placedPoints.lastOrNull()?.let { DistanceCalculator.calculateEuclideanDistance(it, targetPoint) < 0.005f } == true) return null
         if (state.stepState == MeasureStepState.Searching) {
             return null
         }
@@ -235,6 +237,9 @@ class MeasureViewModel @Inject constructor(
         }
 
         val updatedPoints = basePoints + targetPoint
+        if (state.mode == MeasureMode.RECTANGLE && updatedPoints.size == 3 && DistanceCalculator.calculateOrientedRectangle(updatedPoints[0], updatedPoints[1], updatedPoints[2]) == null) return null
+        if (state.mode == MeasureMode.BOX_3D && updatedPoints.size == 3 && DistanceCalculator.calculateOrientedRectangle(updatedPoints[0], updatedPoints[1], updatedPoints[2]) == null) return null
+        if (state.mode == MeasureMode.BOX_3D && updatedPoints.size == 4 && DistanceCalculator.calculateOrientedBox(updatedPoints[0], updatedPoints[1], updatedPoints[2], updatedPoints[3]) == null) return null
         recalculateStateForPoints(updatedPoints, state.mode, forceFinish = false)
         return targetPoint
     }
@@ -388,7 +393,9 @@ class MeasureViewModel @Inject constructor(
         }
 
         val reachedTargetCount = when (mode) {
-            MeasureMode.STANDARD, MeasureMode.HEIGHT, MeasureMode.BOX_3D, MeasureMode.RECTANGLE -> points.size >= 2
+            MeasureMode.STANDARD, MeasureMode.HEIGHT -> points.size >= 2
+            MeasureMode.BOX_3D -> points.size >= 4
+            MeasureMode.RECTANGLE -> points.size >= 3
             MeasureMode.MULTI_POINT -> forceFinish && points.size >= 2
         }
 
@@ -409,15 +416,15 @@ class MeasureViewModel @Inject constructor(
                 DistanceCalculator.calculatePolylineLength(points, closeLoop = closeLoop)
             }
             MeasureMode.BOX_3D -> {
-                if (points.size >= 2) {
-                    boxDims = DistanceCalculator.calculateBoundingBox(points[0], points[1])
-                    boxDims.length
+                if (points.size >= 4) {
+                    boxDims = DistanceCalculator.calculateOrientedBox(points[0], points[1], points[2], points[3])
+                    boxDims?.length ?: 0f
                 } else 0f
             }
             MeasureMode.RECTANGLE -> {
-                if (points.size >= 2) {
-                    rectDims = DistanceCalculator.calculateRectangleDimensions(points[0], points[1])
-                    rectDims.perimeter
+                if (points.size >= 3) {
+                    rectDims = DistanceCalculator.calculateOrientedRectangle(points[0], points[1], points[2])
+                    rectDims?.perimeter ?: 0f
                 } else 0f
             }
         }
@@ -425,7 +432,7 @@ class MeasureViewModel @Inject constructor(
         val areaSqMeters = when (mode) {
             MeasureMode.MULTI_POINT -> if (points.size >= 4) DistanceCalculator.calculatePolygonArea(points) else null
             MeasureMode.RECTANGLE -> rectDims?.area
-            MeasureMode.BOX_3D -> boxDims?.volume
+            MeasureMode.BOX_3D -> null
             else -> null
         }
 
@@ -442,8 +449,8 @@ class MeasureViewModel @Inject constructor(
                 committedTotalMeters = totalMeters,
                 liveSegmentMeters = 0f,
                 polygonAreaSqMeters = areaSqMeters,
-                boxDimensions = boxDims ?: current.boxDimensions,
-                rectangleDimensions = rectDims ?: current.rectangleDimensions,
+                boxDimensions = boxDims,
+                rectangleDimensions = rectDims,
                 isSavedToHistory = false
             )
         }

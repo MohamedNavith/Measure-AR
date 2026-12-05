@@ -297,10 +297,9 @@ fun MeasureCameraScreen(
                     null
                 }
 
-                lineRenderer.onFrameUpdate(
-                    pointA = pointA,
-                    pointB = pointB,
-                    timestampNanos = frame.timestamp
+                lineRenderer.renderMeasurement(
+                    uiState.mode, uiState.placedPoints,
+                    if (uiState.stepState != MeasureStepState.Done && isLocked) hitPoint else null
                 )
 
                 // Project 3D segments to 2D screen coordinates for crisp floating badges
@@ -321,11 +320,7 @@ fun MeasureCameraScreen(
                         point = seg.end
                     ) ?: return@mapNotNull null
 
-                    val dist = if (seg.isPreview && liveFilteredDistance != null) {
-                        liveFilteredDistance!!
-                    } else {
-                        seg.distanceMeters
-                    }
+                    val dist = seg.distanceMeters
                     OverlaySegment2D(
                         startX = pStart.first,
                         startY = pStart.second,
@@ -364,7 +359,7 @@ fun MeasureCameraScreen(
         if (uiState.stepState != MeasureStepState.Done) {
             AnimatedCenterReticle(
                 isLockedOnSurface = uiState.isReticleLocked,
-                isPointReady = uiState.reticlePoint != null,
+                isPointReady = uiState.reticlePoint != null && uiState.isReticleLocked && uiState.trackingHint == TrackingQualityHint.NONE,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
@@ -423,8 +418,9 @@ fun MeasureCameraScreen(
                     FilledTonalIconButton(
                         onClick = {
                             val nextTorch = !uiState.isTorchEnabled
-                            activeSession?.let { arMeasureSession.setTorchMode(it, nextTorch) }
-                            viewModel.setTorchEnabled(nextTorch)
+                            if (activeSession?.let { arMeasureSession.setTorchMode(it, nextTorch) } == true) {
+                                viewModel.setTorchEnabled(nextTorch)
+                            }
                             if (settings.hapticFeedbackEnabled) {
                                 localView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             }
@@ -450,8 +446,9 @@ fun MeasureCameraScreen(
                     FilledTonalIconButton(
                         onClick = {
                             val nextLock = !uiState.isFocusLocked
-                            activeSession?.let { arMeasureSession.setFocusLock(it, nextLock) }
-                            viewModel.setFocusLocked(nextLock)
+                            if (activeSession?.let { arMeasureSession.setFocusLock(it, nextLock) } == true) {
+                                viewModel.setFocusLocked(nextLock)
+                            }
                             if (settings.hapticFeedbackEnabled) {
                                 localView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             }
@@ -523,8 +520,10 @@ fun MeasureCameraScreen(
                                 if (settings.hapticFeedbackEnabled) {
                                     localView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 }
-                                lineRenderer.clearAll()
-                                viewModel.setMeasureMode(mode)
+                                if (uiState.mode != mode) {
+                                    lineRenderer.clearAll()
+                                    viewModel.setMeasureMode(mode)
+                                }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
@@ -687,7 +686,7 @@ fun MeasureCameraScreen(
 
                     // Center "+" Shutter Button (also triggered by screen tap)
                     ShutterAddPointButton(
-                        enabled = uiState.reticlePoint != null,
+                        enabled = uiState.reticlePoint != null && uiState.isReticleLocked && uiState.trackingHint == TrackingQualityHint.NONE,
                         onClick = onTriggerAddPoint
                     )
 
