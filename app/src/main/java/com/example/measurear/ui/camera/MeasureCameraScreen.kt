@@ -360,7 +360,7 @@ fun MeasureCameraScreen(
         if (uiState.stepState != MeasureStepState.Done) {
             AnimatedCenterReticle(
                 isLockedOnSurface = uiState.isReticleLocked,
-                isPointReady = uiState.reticlePoint != null,
+                isPointReady = uiState.reticlePoint != null && uiState.isReticleLocked && uiState.trackingHint == TrackingQualityHint.NONE,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
@@ -687,7 +687,7 @@ fun MeasureCameraScreen(
 
                     // Center "+" Shutter Button (also triggered by screen tap)
                     ShutterAddPointButton(
-                        enabled = uiState.reticlePoint != null,
+                        enabled = uiState.reticlePoint != null && uiState.isReticleLocked && uiState.trackingHint == TrackingQualityHint.NONE,
                         onClick = onTriggerAddPoint
                     )
 
