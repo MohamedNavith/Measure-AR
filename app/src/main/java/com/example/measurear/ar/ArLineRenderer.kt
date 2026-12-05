@@ -138,7 +138,7 @@ class ArLineRenderer(
             rootNodeConsumer(it)
         }
         sphere.position = pos
-        sphere.isVisible = true
+        sphere.isVisible = isLocked
     }
 
     private fun updateConnectingLine(a: Position, b: Position) {
@@ -311,6 +311,34 @@ class ArLineRenderer(
                 node.quaternion = quaternionFromUnitYToVector(d.x,d.y,d.z)
             }
         }
+    }
+
+    fun renderMeasurement(mode: MeasureMode, points: List<Point3D>, preview: Point3D?) {
+        val tracked = trackedPoints()
+        if (tracked == null) { renderEdges(emptyList()); return }
+        val p = if (tracked.size == points.size) tracked else points
+        val vertices = if (preview != null) p + preview else p
+        val edges = vertices.zipWithNext().toMutableList()
+        if (mode == MeasureMode.RECTANGLE && vertices.size == 3 &&
+            DistanceCalculator.calculateOrientedRectangle(vertices[0], vertices[1], vertices[2]) != null) {
+            val d = vertices[0] + vertices[2] - vertices[1]
+            edges.add(vertices[2] to d)
+            edges.add(d to vertices[0])
+        }
+        if (mode == MeasureMode.BOX_3D && vertices.size == 4 &&
+            DistanceCalculator.calculateOrientedBox(vertices[0], vertices[1], vertices[2], vertices[3]) != null) {
+            val base = listOf(vertices[0], vertices[1], vertices[2], vertices[0]+vertices[2]-vertices[1])
+            val up = Point3D(0f, vertices[3].y-vertices[0].y, 0f)
+            edges.clear()
+            for (i in 0..3) {
+                val a = base[i]
+                val b = base[(i+1)%4]
+                edges.add(a to b)
+                edges.add((a+up) to (b+up))
+                edges.add(a to (a+up))
+            }
+        }
+        renderEdges(edges)
     }
 
     fun updateBoxWireframe(cornerA: Point3D?, cornerB: Point3D?, isPreview: Boolean = true) {
